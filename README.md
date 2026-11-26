@@ -2,7 +2,7 @@
 
 A little website that shows all of my plushies: their names, birthdays, favorite things and photos. Visitors can sign in to like plushies and leave comments; editors and admins look after the collection from a dashboard.
 
-Built with Next.js 16, React 19, Tailwind CSS 4 and shadcn/ui, with Prisma on Postgres, Better Auth for accounts, photos on our own server (Garage, served at images.niso.moe/plushies) and Nodemailer for emails, sent through our own mail server (Stalwart at mail.niso.moe). Bun runs the scripts and tests.
+Built with Next.js 16, React 19, Tailwind CSS 4 and shadcn/ui, with Prisma on Postgres, Better Auth for accounts, photos in an S3-compatible store (Garage) and Nodemailer for emails, sent through any SMTP server. Bun runs the scripts and tests.
 
 ## Setup
 
@@ -29,7 +29,7 @@ Then open http://localhost:3000.
 | `BETTER_AUTH_URL` | Where the site runs. Passkeys only work on this address. |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | From a Discord app's OAuth2 page. Its redirect URL is `<BETTER_AUTH_URL>/api/auth/callback/discord`. |
 | `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` | The photo storage's key (see [Photos](#photos)), for uploading and deleting photos. `STORAGE_REGION` is `garage` unless set. |
-| `SMTP_URL`, `EMAIL_FROM` | For every email the site sends. `SMTP_URL` logs in to the mail server, with the `@` in the username written as `%40`: `smtps://no-reply%40niso.moe:password@mail.niso.moe`. `EMAIL_FROM` is optional (`Plushies <no-reply@niso.moe>`) and must be an address of that account. |
+| `SMTP_URL`, `EMAIL_FROM` | For every email the site sends. `SMTP_URL` logs in to the mail server, with the `@` in the username written as `%40`: `smtps://no-reply%40example.com:password@mail.example.com`. `EMAIL_FROM` is optional (`Plushies <no-reply@example.com>`) and must be an address of that account. |
 | `IPINFO_TOKEN` | Optional. Shows a country and network provider next to each session in account settings. |
 | `SITE_URL` | Optional. The public address used in link previews; defaults to `BETTER_AUTH_URL`. |
 
@@ -107,11 +107,11 @@ This Next.js version differs from older ones in places. Check `node_modules/next
 
 ## Photos
 
-Photos are kept on our own server, in [Garage](https://garagehq.deuxfleurs.fr), an S3-compatible store, in the site's own bucket, `plushies`, and load from `https://images.niso.moe/plushies/` (`PHOTO_BASE` in `lib/photos.ts`). The browser makes each photo in two sizes before it goes, small for cards and lists and large for its plushie's page (`PHOTO_SIZES`), asks the site for links to upload them to (`requestUpload`), and sends them there itself, through Garage's S3 API at `https://s3.niso.moe`. The links last 5 minutes and are signed for that file's type and size. The site saves the large one's URL, and pages show the small one unless they need the large one, straight from storage: the host doesn't resize them, since its plan limits that (`images.unoptimized` in `next.config.ts`).
+Photos are kept in [Garage](https://garagehq.deuxfleurs.fr), an S3-compatible store, in the site's own bucket, `plushies`, and load from the address in `PHOTO_BASE` (`PHOTO_ORIGIN` in `lib/photos.ts`, followed by the bucket). The browser makes each photo in two sizes before it goes, small for cards and lists and large for its plushie's page (`PHOTO_SIZES`), asks the site for links to upload them to (`requestUpload`), and sends them there itself, through Garage's S3 API (`STORAGE_ENDPOINT` in `lib/storage.ts`). The links last 5 minutes and are signed for that file's type and size. The site saves the large one's URL, and pages show the small one unless they need the large one, straight from storage. Next.js doesn't resize them (`images.unoptimized` in `next.config.ts`): the two sizes already cover every place a photo is shown.
 
 Each photo is a folder `<database>/<id>/` with `large.webp` and `small.webp` (`.jpg` from a browser that can't write WebP). `<database>` is named after the database (`uploadOwner` in `lib/uploads.ts`), so the cleanup after saving only deletes this database's photos, not those of a local copy on the same storage. Photos saved while every site shared one bucket have no `/plushies/` in their URL; `photoKey` still knows them.
 
-It's the server's image storage (`~/services/storage`, container `garage`), where every site has a bucket of its own. With `garage` standing for `docker exec garage /garage`:
+To set it up in Garage, with `garage` standing for `docker exec garage /garage` (or however yours runs):
 
 1. Make the bucket and the site's key, which can use that bucket and no other:
    ```sh
@@ -121,8 +121,8 @@ It's the server's image storage (`~/services/storage`, container `garage`), wher
    garage key create plushies-site      # its Key ID and Secret key are STORAGE_ACCESS_KEY_ID and STORAGE_SECRET_ACCESS_KEY
    garage bucket allow --read --write plushies --key plushies-site
    ```
-2. Let the site's pages upload to it: put a CORS rule on the bucket allowing `PUT` with a `content-type` header from `https://plushies.niso.moe` and `http://localhost:3000`.
-3. Caddy serves the bucket at `images.niso.moe/plushies/` and Garage's S3 API at `s3.niso.moe` (the server's `~/services/caddy/Caddyfile`). Uploads have an address of their own because they're signed for their path, which Caddy can't rewrite.
+2. Let the site's pages upload to it: put a CORS rule on the bucket allowing `PUT` with a `content-type` header from the site's own address and `http://localhost:3000`.
+3. Serve the bucket at `PHOTO_BASE` and Garage's S3 API at `STORAGE_ENDPOINT` through your reverse proxy, then set both constants to your addresses. Uploads have an address of their own because they're signed for their path, which a proxy can't rewrite.
 
 ## Changing the data model
 
